@@ -81,7 +81,9 @@ Offline & SMS:
 
 Safety & Comms:
 - PATCH /rides/:id/sos      - Trigger Emergency Alert
-- POST /comms/translate     - Processing endpoint for Walkie-Talkie transcription
+- POST /api/translate-audio - Transcribe raw audio (audio/mp4) and return a
+  translation; pass toLang, fromLang, autoDetect, and translationMode as query
+  parameters. Multipart uploads with an "audio" file field are also accepted.
 
 5. REAL-TIME SYSTEM DESIGN
 --------------------------------------------------------------------------------
@@ -107,7 +109,21 @@ Safety & Comms:
 - Production DB: MongoDB Atlas (Managed Cluster)
 - Cache/Queue: Redis (Managed ElastiCache) for real-time state and STT jobs.
 
-8. PROJECT FOLDER STRUCTURE (MONOLITHIC REPO)
+8. LOCAL AUTHENTICATION SETUP
+--------------------------------------------------------------------------------
+- Start the backend from `backend/` with `npm start`; it listens on port 5000
+  unless `PORT` is configured.
+- Set `EXPO_PUBLIC_API_URL` in `frontend/.env` to the backend base URL, for
+  example `http://192.168.1.25:5000`. Replace the example IP with the computer's
+  LAN IP when using Expo Go on a physical phone. `localhost` on the phone points
+  to the phone itself, not the computer running the backend.
+- Restart Expo after changing `frontend/.env`. The frontend needs the backend
+  for account lookup and to sync verified logins/registrations to MongoDB.
+- For real SMS sign-in, enable the Phone provider under Firebase Authentication
+  > Sign-in method and configure the supported app verification flow. Email OTP
+  uses the frontend's EmailJS configuration instead of Firebase email templates.
+
+9. PROJECT FOLDER STRUCTURE (MONOLITHIC REPO)
 --------------------------------------------------------------------------------
 maxim-clone/
 ├── backend/                # Express API

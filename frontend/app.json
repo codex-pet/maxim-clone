@@ -6,11 +6,6 @@
     "orientation": "portrait",
     "icon": "./assets/img/goryde-splash-icon.png",
     "userInterfaceStyle": "light",
-    "splash": {
-      "image": "./assets/img/goryde-splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#F8FAFC"
-    },
     "ios": {
       "supportsTablet": true
     },
@@ -30,6 +25,14 @@
       "favicon": "./assets/img/goryde-splash-icon.png"
     },
     "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/img/goryde-splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#F8FAFC"
+        }
+      ],
       "expo-font",
       "expo-status-bar",
       [
@@ -37,7 +40,8 @@
         {
           "microphonePermission": "Allow GoRyde to access your microphone for voice translation."
         }
-      ]
+      ],
+      "expo-asset"
     ]
   }
 }

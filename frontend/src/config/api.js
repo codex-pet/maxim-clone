@@ -1,5 +1,5 @@
 const API_URL = (process.env.EXPO_PUBLIC_API_URL || '').replace(/\/+$/, '');
-const REQUEST_TIMEOUT_MS = 10000;
+const REQUEST_TIMEOUT_MS = 25000;
 
 export function getApiUrl(path) {
   if (!API_URL) {
@@ -22,7 +22,7 @@ export async function apiFetch(path, options = {}) {
       signal: controller.signal,
     });
   } catch (error) {
-    if (error.name === 'AbortError') {
+    if (controller.signal.aborted || error.name === 'AbortError') {
       throw new Error('The backend did not respond in time. Check that it is running and reachable.');
     }
     throw new Error(`Could not reach the backend: ${error.message || 'network request failed'}`);

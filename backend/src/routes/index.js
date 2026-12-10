@@ -2,6 +2,7 @@
 
 const express = require('express');
 const router = express.Router();
+const { initDb, mongoose } = require('../config/db');
 const IdentityService = require('../services/IdentityService');
 const multer = require('multer');
 const fs = require('fs');
@@ -129,7 +130,22 @@ router.post('/translate-audio', parseAudioUpload, async (req, res) => {
 });
 
 // --- AUTH ROUTES ---
+const ensureDbConnected = async (res) => {
+  if (mongoose.connection.readyState !== 1) {
+    await initDb();
+  }
+  if (mongoose.connection.readyState !== 1) {
+    res.status(503).json({
+      success: false,
+      message: 'Database is not connected. Check MONGO_URI on the backend.'
+    });
+    return false;
+  }
+  return true;
+};
+
 router.post('/auth/check-exists', async (req, res) => {
+  if (!(await ensureDbConnected(res))) return;
   try {
     const { email, phone } = req.body;
     let user = null;
@@ -148,6 +164,7 @@ router.post('/auth/check-exists', async (req, res) => {
 });
 
 router.post('/auth/verify', async (req, res) => {
+  if (!(await ensureDbConnected(res))) return;
   try {
     const { idToken, email, phone, role, method, name, gender } = req.body;
     let user;
@@ -180,6 +197,7 @@ router.post('/auth/verify', async (req, res) => {
 });
 
 router.put('/auth/update-profile', async (req, res) => {
+  if (!(await ensureDbConnected(res))) return;
   try {
     const { userId, name, email, phoneNumber, profilePhoto, vehicleInfo } = req.body;
 
@@ -213,6 +231,7 @@ router.put('/auth/update-profile', async (req, res) => {
 });
 
 router.get('/users/:id', async (req, res) => {
+  if (!(await ensureDbConnected(res))) return;
   try {
     const User = require('../models/User'); // Import your User model
 
