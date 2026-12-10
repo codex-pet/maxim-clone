@@ -13,7 +13,7 @@ import { COLORS } from '../../constants/colors';
 
 export default function HomeScreen({ route }) {
   const insets = useSafeAreaInsets();
-  const { isConnected } = useNetworkStatus();
+  const { isConnected, isLowSignal, isPoorConnection } = useNetworkStatus();
   const { location } = useLocation();
   const { user } = useAuth();
   const navigation = useNavigation();
@@ -54,14 +54,16 @@ export default function HomeScreen({ route }) {
     <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: COLORS.primary }}>
       <Header userName={userName} userEmail={userEmail} role="PASSENGER" />
 
-      {!isConnected && (
+      {isPoorConnection && (
         <TouchableOpacity
-          style={styles.offlineBanner}
+          style={[styles.offlineBanner, !isConnected && { backgroundColor: COLORS.danger }]}
           onPress={handleOfflineBooking}
         >
           <Ionicons name="flash-outline" size={16} color={COLORS.background} />
           <Text style={styles.offlineBannerText}>
-            Poor connection detected — Tap to use Lite Mode
+            {!isConnected
+              ? 'No internet connection — Tap to use Lite Mode'
+              : 'Weak signal detected — Tap to use Lite Mode'}
           </Text>
         </TouchableOpacity>
       )}

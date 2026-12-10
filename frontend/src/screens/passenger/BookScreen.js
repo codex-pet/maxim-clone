@@ -21,7 +21,7 @@ import { getSocket } from '../../config/socket';
 
 export default function BookScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
-  const { isConnected } = useNetworkStatus();
+  const { isConnected, isPoorConnection } = useNetworkStatus();
   const { user } = useAuth(); // Contains passenger info including gender
   const nav = useNavigation();
 
@@ -362,6 +362,19 @@ export default function BookScreen({ navigation, route }) {
   return (
     <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: COLORS.primary }}>
       <Header userName={userName} userEmail={userEmail} role="PASSENGER" />
+      {isPoorConnection && (
+        <TouchableOpacity
+          style={[styles.offlineBanner, !isConnected && { backgroundColor: COLORS.danger }]}
+          onPress={() => navigation.navigate('Lite')}
+        >
+          <Ionicons name="flash-outline" size={16} color={COLORS.background} />
+          <Text style={styles.offlineBannerText}>
+            {!isConnected
+              ? 'No internet connection — Tap to use Lite Mode'
+              : 'Weak signal detected — Tap to use Lite Mode'}
+          </Text>
+        </TouchableOpacity>
+      )}
       <ScrollView style={{ backgroundColor: COLORS.page }} contentContainerStyle={{ paddingBottom: 20 }} keyboardShouldPersistTaps="handled">
         <View style={[styles.map, acceptedTrip && { height: 450 }]}>
           <LeafletMap
@@ -495,6 +508,8 @@ export default function BookScreen({ navigation, route }) {
 
 const styles = StyleSheet.create({
   content: { padding: 16 },
+  offlineBanner: { backgroundColor: COLORS.cta, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 12, gap: 8 },
+  offlineBannerText: { color: COLORS.background, fontSize: 13, fontWeight: 'bold' },
   inputContainer: { backgroundColor: COLORS.background, borderRadius: 12, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: COLORS.border },
   suggestionsContainer: { backgroundColor: COLORS.background, borderRadius: 12, borderWidth: 1, borderColor: COLORS.border, marginBottom: 16, overflow: 'hidden' },
   suggestionItem: { flexDirection: 'row', alignItems: 'center', padding: 12, borderBottomWidth: 1, borderBottomColor: COLORS.border, gap: 8 },
