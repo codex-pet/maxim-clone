@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import LeafletMap from '../../components/LeafletMap';
 import { COLORS } from '../../constants/colors';
 import { useAuth } from '../../context/AuthContext';
+import { getSocket } from '../../config/socket';
 
 export default function ActiveTripScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
@@ -13,7 +14,9 @@ export default function ActiveTripScreen({ navigation, route }) {
 
   const [trip, setTrip] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [cancelling, setCancelling] = useState(false);
   const pollingRef = useRef(null);
+  const handledEndRef = useRef(false);
 
   // Reliable Contact States
   const [driverPhone, setDriverPhone] = useState('Fetching...');
@@ -21,11 +24,89 @@ export default function ActiveTripScreen({ navigation, route }) {
   const [driverVehicle, setDriverVehicle] = useState({});
   const [driverPhoto, setDriverPhoto] = useState(null);
 
+  const handleTripEnded = (status, skipAlert = false) => {
+    if (handledEndRef.current) return;
+    handledEndRef.current = true;
+    stopPolling();
+
+    if (skipAlert) {
+      navigation.navigate('MainTabs');
+      return;
+    }
+
+    Alert.alert('Trip Ended', `This trip has been ${status.toLowerCase()}.`, [
+      { text: 'OK', onPress: () => navigation.navigate('MainTabs') }
+    ]);
+  };
+
   useEffect(() => {
     fetchTrip();
     startPolling();
-    return () => stopPolling();
-  }, []);
+
+    const socket = getSocket();
+    let cleanupSocket = null;
+    if (socket && tripId) {
+      socket.emit('joinTrip', tripId);
+
+      const handleUpdate = (payload) => {
+        if (!payload || String(payload.tripId) !== String(tripId)) return;
+        if (payload.trip) setTrip(payload.trip);
+        if (payload.status === 'Completed' || payload.status === 'Cancelled') {
+          handleTripEnded(payload.status, payload.cancelledBy === 'passenger');
+        }
+      };
+
+      socket.on('tripStatusUpdated', handleUpdate);
+      socket.on('tripCancelled', handleUpdate);
+
+      cleanupSocket = () => {
+        socket.emit('leaveTrip', tripId);
+        socket.off('tripStatusUpdated', handleUpdate);
+        socket.off('tripCancelled', handleUpdate);
+      };
+    }
+
+    return () => {
+      stopPolling();
+      if (cleanupSocket) cleanupSocket();
+    };
+  }, [tripId]);
+
+  const handleCancelTrip = () => {
+    if (cancelling || handledEndRef.current) return;
+
+    Alert.alert(
+      'Cancel Booking',
+      'Are you sure you want to cancel this booking? Your driver will be notified immediately.',
+      [
+        { text: 'Keep Ride', style: 'cancel' },
+        {
+          text: 'Cancel Booking',
+          style: 'destructive',
+          onPress: async () => {
+            setCancelling(true);
+            try {
+              const response = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/trips/${tripId}/cancel`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cancelledBy: 'passenger' }),
+              });
+              const data = await response.json();
+              if (!response.ok || !data.success) {
+                throw new Error(data.message || 'Could not cancel booking.');
+              }
+              handleTripEnded('Cancelled', true);
+            } catch (error) {
+              console.error('Passenger cancel trip error:', error);
+              Alert.alert('Cancel Failed', error.message || 'Could not cancel the booking. Please try again.');
+            } finally {
+              setCancelling(false);
+            }
+          }
+        }
+      ]
+    );
+  };
 
   // Safe Phone Call Handler (Bypasses Simulator Bugs)
   const handleCall = (phone) => {
@@ -101,10 +182,7 @@ export default function ActiveTripScreen({ navigation, route }) {
       if (data.success) {
         setTrip(data.trip);
         if (data.trip.tripStatus === 'Completed' || data.trip.tripStatus === 'Cancelled') {
-          stopPolling();
-          Alert.alert('Trip Ended', `This trip has been ${data.trip.tripStatus.toLowerCase()}.`, [
-            { text: 'OK', onPress: () => navigation.navigate('MainTabs') }
-          ]);
+          handleTripEnded(data.trip.tripStatus);
         }
       }
     } catch (error) {
@@ -218,6 +296,23 @@ export default function ActiveTripScreen({ navigation, route }) {
           <Text style={styles.fareLabel}>Total Fare</Text>
           <Text style={styles.fareValue}>₱ {trip?.estimatedFare}</Text>
         </View>
+
+        {(trip?.tripStatus === 'Accepted' || trip?.tripStatus === 'Arriving') && (
+          <TouchableOpacity
+            style={[styles.cancelTripBtn, cancelling && { opacity: 0.6 }]}
+            onPress={handleCancelTrip}
+            disabled={cancelling}
+          >
+            {cancelling ? (
+              <ActivityIndicator size="small" color={COLORS.danger} />
+            ) : (
+              <>
+                <Ionicons name="close-circle-outline" size={18} color={COLORS.danger} />
+                <Text style={styles.cancelTripText}>Cancel Booking</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        )}
       </View>
     </View>
   );
@@ -247,4 +342,6 @@ const styles = StyleSheet.create({
   fareContainer: { marginTop: 24, paddingVertical: 16, borderTopWidth: 1, borderTopColor: '#F1F3F5', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   fareLabel: { fontSize: 15, color: COLORS.textSecondary, fontWeight: '600' },
   fareValue: { fontSize: 22, fontWeight: 'bold', color: COLORS.primaryGreen },
+  cancelTripBtn: { marginTop: 8, paddingVertical: 14, borderRadius: 12, borderWidth: 1, borderColor: COLORS.danger, backgroundColor: '#FFF5F5', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  cancelTripText: { color: COLORS.danger, fontSize: 15, fontWeight: 'bold' },
 });

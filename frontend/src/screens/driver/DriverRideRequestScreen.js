@@ -8,6 +8,7 @@ import MapPlaceholder from '../../components/MapPlaceholder';
 import SOSModal from '../../components/SOSModal';
 import { COLORS } from '../../constants/colors';
 import { useAuth } from '../../context/AuthContext';
+import { getSocket } from '../../config/socket';
 
 const TIMER_SECONDS = 30;
 
@@ -50,6 +51,72 @@ export default function DriverRideRequestScreen({ navigation, route }) {
   // Animation refs
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const timerAnim = useRef(new Animated.Value(1)).current;
+  const handledRemovalRef = useRef(false);
+
+  const redirectToDashboard = (title, message) => {
+    if (handledRemovalRef.current) return;
+    handledRemovalRef.current = true;
+    setHasResponded(true);
+    setIsProcessing(false);
+    navigation.navigate('DriverTabs', {
+      screen: 'DriverHome',
+      params: { cancelledTripId: tripId }
+    });
+    Alert.alert(title, message);
+  };
+
+  // Real-time cancellation & status sync while driver is viewing incoming request
+  useEffect(() => {
+    if (!tripId) return;
+
+    const handleTripUnavailable = (status) => {
+      if (handledRemovalRef.current) return;
+      if (status === 'Cancelled') {
+        redirectToDashboard('Booking Cancelled', 'The passenger has cancelled this booking.');
+      } else if (status && status !== 'Looking for Driver') {
+        redirectToDashboard('Trip Unavailable', 'This booking is no longer available.');
+      }
+    };
+
+    const socket = getSocket();
+    let cleanupSocket = null;
+    if (socket) {
+      socket.emit('joinTrip', tripId);
+
+      const onTripEvent = (payload) => {
+        if (!payload || String(payload.tripId) !== String(tripId)) return;
+        handleTripUnavailable(payload.status || payload.trip?.tripStatus);
+      };
+
+      socket.on('tripCancelled', onTripEvent);
+      socket.on('tripStatusUpdated', onTripEvent);
+
+      cleanupSocket = () => {
+        socket.emit('leaveTrip', tripId);
+        socket.off('tripCancelled', onTripEvent);
+        socket.off('tripStatusUpdated', onTripEvent);
+      };
+    }
+
+    const pollInterval = setInterval(async () => {
+      if (handledRemovalRef.current) return;
+      try {
+        const res = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/trips/${tripId}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data?.success && data?.trip) {
+          handleTripUnavailable(data.trip.tripStatus);
+        }
+      } catch (e) {
+        // Ignore transient poll errors
+      }
+    }, 2000);
+
+    return () => {
+      clearInterval(pollInterval);
+      if (cleanupSocket) cleanupSocket();
+    };
+  }, [tripId]);
 
   // Safe Coordinates for Map rendering (Prevents Leaflet from crashing)
   const pLat = parseFloat(pickupLocation?.latitude || 0);
@@ -155,10 +222,12 @@ export default function DriverRideRequestScreen({ navigation, route }) {
 
       const result = await response.json();
       if (result.success) {
+        handledRemovalRef.current = true;
         navigation.replace('DriverActiveTrip', { tripId: result.trip._id });
+      } else if (result.cancelled || response.status === 409) {
+        redirectToDashboard('Booking Cancelled', result.message || 'The passenger has cancelled this booking.');
       } else {
-        Alert.alert('Trip Taken', result.message || 'Already accepted by another driver.');
-        navigation.navigate('DriverTabs');
+        redirectToDashboard('Trip Taken', result.message || 'Already accepted by another driver.');
       }
     } catch (error) {
       setIsProcessing(false);

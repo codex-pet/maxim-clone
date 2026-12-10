@@ -5,10 +5,12 @@ import { Ionicons } from '@expo/vector-icons';
 import PaymentMethodItem from '../../components/PaymentMethodItem';
 import LeafletMap from '../../components/LeafletMap';
 import { COLORS } from '../../constants/colors';
+import { getSocket } from '../../config/socket';
 
 export default function PaymentScreen({ navigation, route }) {
     const insets = useSafeAreaInsets();
     const pollingInterval = useRef(null);
+    const hasNavigatedRef = useRef(false);
 
     const {
         isLadiesOnly, tripId, pickup, destination,
@@ -18,19 +20,96 @@ export default function PaymentScreen({ navigation, route }) {
     const [selectedPayment, setSelectedPayment] = useState('gcash');
     const [isLoading, setIsLoading] = useState(false);
     const [isFindingDriver, setIsFindingDriver] = useState(false);
+    const [isCancelling, setIsCancelling] = useState(false);
+
+    const stopPolling = () => {
+        if (pollingInterval.current) {
+            clearInterval(pollingInterval.current);
+            pollingInterval.current = null;
+        }
+    };
 
     useEffect(() => {
         return () => {
-            if (pollingInterval.current) clearInterval(pollingInterval.current);
+            stopPolling();
         };
     }, []);
+
+    // Real-time socket listener while searching for a driver
+    useEffect(() => {
+        if (!isFindingDriver || !tripId) return;
+
+        const socket = getSocket();
+        if (!socket) return;
+
+        socket.emit('joinTrip', tripId);
+
+        const handleStatusUpdate = (payload) => {
+            if (!payload || String(payload.tripId) !== String(tripId) || hasNavigatedRef.current) return;
+
+            if (payload.status === 'Accepted') {
+                hasNavigatedRef.current = true;
+                stopPolling();
+                setIsFindingDriver(false);
+                navigation.replace('ActiveTrip', { tripId: payload.trip?._id || tripId });
+            } else if (payload.status === 'Cancelled' && payload.cancelledBy !== 'passenger') {
+                hasNavigatedRef.current = true;
+                stopPolling();
+                setIsFindingDriver(false);
+                Alert.alert('Booking Cancelled', 'Your booking was cancelled.');
+                navigation.goBack();
+            }
+        };
+
+        socket.on('tripStatusUpdated', handleStatusUpdate);
+        socket.on('tripCancelled', handleStatusUpdate);
+
+        return () => {
+            socket.emit('leaveTrip', tripId);
+            socket.off('tripStatusUpdated', handleStatusUpdate);
+            socket.off('tripCancelled', handleStatusUpdate);
+        };
+    }, [isFindingDriver, tripId, navigation]);
+
+    const handleCancelBooking = async () => {
+        if (isCancelling) return;
+        setIsCancelling(true);
+        stopPolling();
+
+        try {
+            if (tripId) {
+                const response = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/trips/${tripId}/cancel`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cancelledBy: 'passenger' }),
+                });
+
+                if (!response.ok) {
+                    const errData = await response.json().catch(() => ({}));
+                    throw new Error(errData.message || 'Failed to cancel booking.');
+                }
+            }
+
+            hasNavigatedRef.current = true;
+            setIsFindingDriver(false);
+            navigation.goBack();
+        } catch (error) {
+            console.error('Cancel booking error:', error);
+            Alert.alert('Cancel Failed', error.message || 'Could not cancel the booking. Please try again.');
+        } finally {
+            setIsCancelling(false);
+        }
+    };
 
     const startPollingForDriver = () => {
         if (!tripId) return;
 
+        hasNavigatedRef.current = false;
         setIsFindingDriver(true);
+        stopPolling();
 
         pollingInterval.current = setInterval(async () => {
+            if (hasNavigatedRef.current) return;
             try {
                 const response = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/trips/${tripId}`);
 
@@ -43,15 +122,18 @@ export default function PaymentScreen({ navigation, route }) {
                 const text = await response.text();
                 try {
                     const data = JSON.parse(text);
-                    if (data.success && data.trip) {
+                    if (data.success && data.trip && !hasNavigatedRef.current) {
                         if (data.trip.tripStatus === 'Accepted') {
-                            clearInterval(pollingInterval.current);
+                            hasNavigatedRef.current = true;
+                            stopPolling();
                             setIsFindingDriver(false);
                             navigation.replace('ActiveTrip', { tripId: data.trip._id });
                         } else if (data.trip.tripStatus === 'Cancelled') {
-                            clearInterval(pollingInterval.current);
+                            hasNavigatedRef.current = true;
+                            stopPolling();
                             setIsFindingDriver(false);
-                            Alert.alert('Booking Cancelled', 'The driver has declined your request or the trip was cancelled.');
+                            Alert.alert('Booking Cancelled', 'Your booking has been cancelled.');
+                            navigation.goBack();
                         }
                     }
                 } catch (parseError) {
@@ -60,7 +142,7 @@ export default function PaymentScreen({ navigation, route }) {
             } catch (error) {
                 console.error('Polling network error:', error);
             }
-        }, 3000);
+        }, 2000);
     };
 
     const handleConfirmPayment = async () => {
@@ -122,13 +204,15 @@ export default function PaymentScreen({ navigation, route }) {
                     <Text style={styles.findingDriverSub}>Please wait while we connect you to the nearest available rider.</Text>
 
                     <TouchableOpacity
-                        style={styles.cancelWaitButton}
-                        onPress={() => {
-                            clearInterval(pollingInterval.current);
-                            setIsFindingDriver(false);
-                        }}
+                        style={[styles.cancelWaitButton, isCancelling && { opacity: 0.6 }]}
+                        onPress={handleCancelBooking}
+                        disabled={isCancelling}
                     >
-                        <Text style={styles.cancelWaitText}>Cancel</Text>
+                        {isCancelling ? (
+                            <ActivityIndicator size="small" color={COLORS.danger} />
+                        ) : (
+                            <Text style={styles.cancelWaitText}>Cancel Booking</Text>
+                        )}
                     </TouchableOpacity>
                 </View>
             </View>

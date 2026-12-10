@@ -10,6 +10,7 @@ import Header from '../../components/Header';
 import SOSModal from '../../components/SOSModal';
 import { COLORS } from '../../constants/colors';
 import { useAuth } from '../../context/AuthContext';
+import { getSocket } from '../../config/socket';
 
 export default function DriverHomeScreen({ navigation, route }) {
   const { user } = useAuth();
@@ -37,6 +38,32 @@ export default function DriverHomeScreen({ navigation, route }) {
       }
     }
   }, [route.params?.declinedTripId]);
+
+  useEffect(() => {
+    if (route.params?.cancelledTripId) {
+      const cancelledId = route.params.cancelledTripId;
+      if (String(lastNavigatedTripId.current) === String(cancelledId)) {
+        lastNavigatedTripId.current = null;
+      }
+      fetchDriverSummary();
+    }
+  }, [route.params?.cancelledTripId, fetchDriverSummary]);
+
+  useEffect(() => {
+    if (route.params?.completedTripId || route.params?.keepOnline) {
+      lastNavigatedTripId.current = null;
+      setIsOnline(true);
+      const driverId = route.params?.userId || user?.id;
+      if (driverId) {
+        fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/trips/driver-status/${driverId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'Online' })
+        }).catch((e) => console.log('Status update error:', e.message));
+      }
+      fetchDriverSummary();
+    }
+  }, [route.params?.completedTripId, route.params?.keepOnline, route.params?.userId, user?.id, fetchDriverSummary]);
 
   const fetchDriverSummary = useCallback(async () => {
     try {
@@ -142,15 +169,33 @@ export default function DriverHomeScreen({ navigation, route }) {
 
       if (isOnline) {
         checkPendingTrips(); // Call immediately upon going online
-        pollInterval = setInterval(checkPendingTrips, 5000); // Then poll every 5s
+        pollInterval = setInterval(checkPendingTrips, 3000); // Then poll every 3s
+      }
+
+      const socket = getSocket();
+      let cleanupSocket = null;
+      if (socket) {
+        const handleTripCancelled = (payload) => {
+          if (payload?.tripId && String(lastNavigatedTripId.current) === String(payload.tripId)) {
+            lastNavigatedTripId.current = null;
+          }
+          fetchDriverSummary();
+        };
+        socket.on('tripCancelled', handleTripCancelled);
+        cleanupSocket = () => {
+          socket.off('tripCancelled', handleTripCancelled);
+        };
       }
 
       return () => {
         if (pollInterval) {
           clearInterval(pollInterval);
         }
+        if (cleanupSocket) {
+          cleanupSocket();
+        }
       };
-    }, [isOnline, declinedTripIds, driverGender, route.params?.userId, user?.id])
+    }, [isOnline, declinedTripIds, driverGender, route.params?.userId, user?.id, fetchDriverSummary])
   );
 
   const toggleOnline = async (val) => {
@@ -292,7 +337,12 @@ export default function DriverHomeScreen({ navigation, route }) {
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Recent Trips</Text>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Recent Trips</Text>
+            <TouchableOpacity onPress={() => navigation.navigate('TripHistory')}>
+              <Text style={styles.viewAllText}>View All</Text>
+            </TouchableOpacity>
+          </View>
           {recentTripsData.length > 0 ? (
             recentTripsData.map(trip => (
               <View key={trip.id} style={styles.tripCard}>
@@ -334,7 +384,17 @@ export default function DriverHomeScreen({ navigation, route }) {
             </View>
             <View style={styles.divider} />
             <TouchableOpacity style={styles.menuItem}><Ionicons name="person-outline" size={22} color={COLORS.primary} /><Text style={styles.menuItemText}>Edit Profile</Text><Ionicons name="chevron-forward-outline" size={18} color={COLORS.textSecondary} /></TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem}><Ionicons name="time-outline" size={22} color={COLORS.primary} /><Text style={styles.menuItemText}>Trip History</Text><Ionicons name="chevron-forward-outline" size={18} color={COLORS.textSecondary} /></TouchableOpacity>
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => {
+                closeProfile();
+                navigation.navigate('TripHistory');
+              }}
+            >
+              <Ionicons name="time-outline" size={22} color={COLORS.primary} />
+              <Text style={styles.menuItemText}>Trip History</Text>
+              <Ionicons name="chevron-forward-outline" size={18} color={COLORS.textSecondary} />
+            </TouchableOpacity>
             <TouchableOpacity style={styles.menuItem}><Ionicons name="settings-outline" size={22} color={COLORS.primary} /><Text style={styles.menuItemText}>Settings</Text><Ionicons name="chevron-forward-outline" size={18} color={COLORS.textSecondary} /></TouchableOpacity>
             <View style={styles.divider} />
             <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}><Ionicons name="log-out-outline" size={22} color={COLORS.danger} /><Text style={styles.logoutText}>Logout</Text></TouchableOpacity>
@@ -364,7 +424,9 @@ const styles = StyleSheet.create({
   statValue: { fontSize: 16, fontWeight: 'bold', color: COLORS.text },
   statLabel: { fontSize: 11, color: COLORS.textSecondary, textAlign: 'center' },
   section: { paddingHorizontal: 16 },
-  sectionTitle: { fontSize: 16, fontWeight: 'bold', color: COLORS.text, marginBottom: 12 },
+  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  sectionTitle: { fontSize: 16, fontWeight: 'bold', color: COLORS.text },
+  viewAllText: { fontSize: 13, fontWeight: '600', color: COLORS.primary },
   tripCard: { backgroundColor: COLORS.background, borderRadius: 12, padding: 12, marginBottom: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: COLORS.border },
   tripLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
   tripIconContainer: { width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.backgroundLight, alignItems: 'center', justifyContent: 'center' },

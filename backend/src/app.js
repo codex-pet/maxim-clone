@@ -43,8 +43,9 @@ const server = http.createServer(app);
 
 // Socket.io Setup
 const io = new Server(server, {
-  cors: { origin: '*', methods: ['GET', 'POST'] }
+  cors: { origin: '*', methods: ['GET', 'POST', 'PATCH', 'PUT'] }
 });
+app.set('io', io);
 
 // ==========================================
 // --- MIDDLEWARE ---
@@ -102,6 +103,15 @@ app.use((err, req, res, next) => {
 // ==========================================
 io.on('connection', (socket) => {
   console.log(`User connected: ${socket.id}`);
+
+  socket.on('joinTrip', (tripId) => {
+    if (tripId) socket.join(`trip:${tripId}`);
+  });
+
+  socket.on('leaveTrip', (tripId) => {
+    if (tripId) socket.leave(`trip:${tripId}`);
+  });
+
   socket.on('disconnect', () => console.log('User disconnected'));
 });
 

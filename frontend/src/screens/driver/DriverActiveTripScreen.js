@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ActivityIndicator,
   Alert, Linking, Image, ScrollView
@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import LeafletMap from '../../components/LeafletMap';
 import { COLORS } from '../../constants/colors';
 import { useAuth } from '../../context/AuthContext';
+import { getSocket } from '../../config/socket';
 
 export default function DriverActiveTripScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
@@ -19,6 +20,26 @@ export default function DriverActiveTripScreen({ navigation, route }) {
 
   const [passengerPhone, setPassengerPhone] = useState('Fetching...');
   const [passengerPhoto, setPassengerPhoto] = useState(null);
+  const handledCancellationRef = useRef(false);
+  const pollIntervalRef = useRef(null);
+
+  const stopPolling = () => {
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+  };
+
+  const handlePassengerCancellation = (message = 'The passenger has cancelled this booking.') => {
+    if (handledCancellationRef.current) return;
+    handledCancellationRef.current = true;
+    stopPolling();
+    navigation.navigate('DriverTabs', {
+      screen: 'DriverHome',
+      params: { cancelledTripId: tripId }
+    });
+    Alert.alert('Booking Cancelled', message);
+  };
 
   // HELPER: Cleans up any messy leftover text from SMS parsing
   const cleanDisplayString = (str) => {
@@ -29,12 +50,43 @@ export default function DriverActiveTripScreen({ navigation, route }) {
   };
 
   useEffect(() => {
-    if (tripId) {
-      fetchTrip();
-    } else {
+    if (!tripId) {
       Alert.alert("Error", "No Trip ID provided.");
       navigation.goBack();
+      return;
     }
+
+    fetchTrip();
+    pollIntervalRef.current = setInterval(fetchTrip, 2000);
+
+    const socket = getSocket();
+    let cleanupSocket = null;
+    if (socket) {
+      socket.emit('joinTrip', tripId);
+
+      const onTripEvent = (payload) => {
+        if (!payload || String(payload.tripId) !== String(tripId)) return;
+        const nextStatus = payload.status || payload.trip?.tripStatus;
+        if (payload.trip) setTrip(payload.trip);
+        if (nextStatus === 'Cancelled') {
+          handlePassengerCancellation();
+        }
+      };
+
+      socket.on('tripCancelled', onTripEvent);
+      socket.on('tripStatusUpdated', onTripEvent);
+
+      cleanupSocket = () => {
+        socket.emit('leaveTrip', tripId);
+        socket.off('tripCancelled', onTripEvent);
+        socket.off('tripStatusUpdated', onTripEvent);
+      };
+    }
+
+    return () => {
+      stopPolling();
+      if (cleanupSocket) cleanupSocket();
+    };
   }, [tripId]);
 
   // Handle Phone and Photo Resolution
@@ -70,12 +122,16 @@ export default function DriverActiveTripScreen({ navigation, route }) {
   }, [trip]);
 
   const fetchTrip = async () => {
+    if (handledCancellationRef.current) return;
     try {
       const response = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/trips/${tripId}`);
       const data = await response.json();
-      if (data.success) {
+      if (data.success && data.trip) {
         setTrip(data.trip);
-      } else {
+        if (data.trip.tripStatus === 'Cancelled') {
+          handlePassengerCancellation();
+        }
+      } else if (loading) {
         Alert.alert("Error", "Could not find trip details.");
       }
     } catch (error) {
@@ -86,6 +142,7 @@ export default function DriverActiveTripScreen({ navigation, route }) {
   };
 
   const updateStatus = async (newStatus) => {
+    if (handledCancellationRef.current) return;
     setUpdating(true);
     try {
       const response = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/trips/${tripId}/status`, {
@@ -97,9 +154,17 @@ export default function DriverActiveTripScreen({ navigation, route }) {
       if (data.success) {
         setTrip(data.trip);
         if (newStatus === 'Completed') {
+          stopPolling();
           Alert.alert("Success", "Trip completed!");
-          navigation.navigate('DriverTabs');
+          navigation.navigate('DriverTabs', {
+            screen: 'DriverHome',
+            params: { completedTripId: tripId, keepOnline: true }
+          });
         }
+      } else if (data.cancelled || response.status === 409) {
+        handlePassengerCancellation(data.message);
+      } else {
+        Alert.alert('Error', data.message || 'Failed to update status.');
       }
     } catch (error) {
       Alert.alert('Error', 'Failed to update status.');

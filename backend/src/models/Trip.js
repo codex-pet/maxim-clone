@@ -43,6 +43,35 @@ const tripSchema = new mongoose.Schema({
     enum: ['Pending', 'Looking for Driver', 'Accepted', 'Arriving', 'In Progress', 'Completed', 'Cancelled'],
     default: 'Pending'
   },
+  bookingMethod: {
+    type: String,
+    default: 'ONLINE'
+  },
+  passengerName: {
+    type: String,
+    default: ''
+  },
+  passengerPhone: {
+    type: String,
+    default: ''
+  },
+  acceptedAt: {
+    type: Date,
+    default: null
+  },
+  completedAt: {
+    type: Date,
+    default: null
+  },
+  cancelledBy: {
+    type: String,
+    enum: ['passenger', 'driver', 'system', null],
+    default: null
+  },
+  cancelledAt: {
+    type: Date,
+    default: null
+  },
   createdAt: {
     type: Date,
     default: Date.now
@@ -51,5 +80,6 @@ const tripSchema = new mongoose.Schema({
 
 // Prototype logic: Indexing for faster queries if needed later
 tripSchema.index({ passengerId: 1, createdAt: -1 });
+tripSchema.index({ driverId: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Trip', tripSchema);
