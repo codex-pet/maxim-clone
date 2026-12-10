@@ -20,6 +20,11 @@ const tripSchema = new mongoose.Schema({
     latitude: { type: Number, required: true },
     longitude: { type: Number, required: true }
   },
+  driverLocation: {
+    latitude: { type: Number, default: null },
+    longitude: { type: Number, default: null },
+    updatedAt: { type: Date, default: null }
+  },
   distance: {
     type: Number, // in kilometers
     required: true

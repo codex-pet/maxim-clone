@@ -28,11 +28,11 @@ export default function AuthScreen({ navigation }) {
   const [isDriver, setIsDriver] = useState(false);
   const submissionInProgress = useRef(false);
 
-  const checkUserExists = async (email, phone) => {
+  const checkUserExists = async (email, phone, expectedRole) => {
     const response = await apiFetch('/api/auth/check-exists', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, phone })
+      body: JSON.stringify({ email, phone, expectedRole })
     });
     const data = await response.json();
 
@@ -40,8 +40,13 @@ export default function AuthScreen({ navigation }) {
       throw new Error(data.message || 'Could not check this account. Please try again.');
     }
 
-    return data.exists;
+    return data;
   };
+
+  const getRoleMismatchMessage = (expectedRole) =>
+    expectedRole === 'DRIVER'
+      ? "You don't have a Driver account. Please create one first."
+      : "You don't have a Passenger account. Please create one first.";
 
   const handleContinue = async () => {
     if (submissionInProgress.current) return;
@@ -70,16 +75,31 @@ export default function AuthScreen({ navigation }) {
 
     try {
       const fullPhone = `+63${phone}`;
+      const expectedRole = isDriver ? 'DRIVER' : 'PASSENGER';
 
-      // Check if user exists
-      const exists = await checkUserExists(null, fullPhone);
-      if (isLogin && !exists) {
-        Alert.alert("No Account Found", "This phone number is not registered. Please register first.");
+      // Check if user exists and matches the selected login role
+      const accountCheck = await checkUserExists(null, fullPhone, expectedRole);
+      if (isLogin && !accountCheck.exists) {
+        Alert.alert("No Account Found", getRoleMismatchMessage(expectedRole));
         setLoading(false);
         return;
       }
-      if (!isLogin && exists) {
-        Alert.alert("Account Exists", "This phone number is already registered. Please login instead.");
+      if (isLogin && accountCheck.roleMismatch) {
+        Alert.alert("Access Denied", accountCheck.message || getRoleMismatchMessage(expectedRole));
+        setLoading(false);
+        return;
+      }
+      if (!isLogin && accountCheck.exists) {
+        if (accountCheck.roleMismatch) {
+          const existingRoleLabel = accountCheck.role === 'DRIVER' ? 'Driver' : 'Passenger';
+          const targetRoleLabel = expectedRole === 'DRIVER' ? 'Driver' : 'Passenger';
+          Alert.alert(
+            "Account Exists",
+            `This phone number is already registered as a ${existingRoleLabel}. Please use a different phone number to create a ${targetRoleLabel} account.`
+          );
+        } else {
+          Alert.alert("Account Exists", "This phone number is already registered. Please login instead.");
+        }
         setLoading(false);
         return;
       }
@@ -123,15 +143,31 @@ export default function AuthScreen({ navigation }) {
     submissionInProgress.current = true;
     setLoading(true);
     try {
-      // Check if user exists
-      const exists = await checkUserExists(email, null);
-      if (isLogin && !exists) {
-        Alert.alert("No Account Found", "This email is not registered. Please register first.");
+      const expectedRole = isDriver ? 'DRIVER' : 'PASSENGER';
+
+      // Check if user exists and matches the selected login role
+      const accountCheck = await checkUserExists(email, null, expectedRole);
+      if (isLogin && !accountCheck.exists) {
+        Alert.alert("No Account Found", getRoleMismatchMessage(expectedRole));
         setLoading(false);
         return;
       }
-      if (!isLogin && exists) {
-        Alert.alert("Account Exists", "This email is already registered. Please login instead.");
+      if (isLogin && accountCheck.roleMismatch) {
+        Alert.alert("Access Denied", accountCheck.message || getRoleMismatchMessage(expectedRole));
+        setLoading(false);
+        return;
+      }
+      if (!isLogin && accountCheck.exists) {
+        if (accountCheck.roleMismatch) {
+          const existingRoleLabel = accountCheck.role === 'DRIVER' ? 'Driver' : 'Passenger';
+          const targetRoleLabel = expectedRole === 'DRIVER' ? 'Driver' : 'Passenger';
+          Alert.alert(
+            "Account Exists",
+            `This email is already registered as a ${existingRoleLabel}. Please use a different email to create a ${targetRoleLabel} account.`
+          );
+        } else {
+          Alert.alert("Account Exists", "This email is already registered. Please login instead.");
+        }
         setLoading(false);
         return;
       }

@@ -76,9 +76,27 @@ class IdentityService {
     }
   }
 
+  static getPhoneVariants(phoneNumber) {
+    if (!phoneNumber) return [];
+    const cleaned = String(phoneNumber).replace(/[\s-]/g, '');
+    const variants = new Set([cleaned]);
+    if (cleaned.startsWith('+63') && cleaned.length === 13) {
+      variants.add(`0${cleaned.slice(3)}`);
+      variants.add(cleaned.slice(3));
+    } else if (cleaned.startsWith('09') && cleaned.length === 11) {
+      variants.add(`+63${cleaned.slice(1)}`);
+      variants.add(cleaned.slice(1));
+    } else if (cleaned.startsWith('9') && cleaned.length === 10) {
+      variants.add(`+63${cleaned}`);
+      variants.add(`0${cleaned}`);
+    }
+    return Array.from(variants);
+  }
+
   static async syncMockPhoneUser(phoneNumber, role, name, gender) {
     try {
-      let user = await User.findOne({ phoneNumber });
+      const variants = this.getPhoneVariants(phoneNumber);
+      let user = await User.findOne({ phoneNumber: { $in: variants } });
 
       if (!user) {
         user = new User({
@@ -116,7 +134,8 @@ class IdentityService {
   }
 
   static async findUserByPhone(phoneNumber) {
-    return await User.findOne({ phoneNumber });
+    const variants = this.getPhoneVariants(phoneNumber);
+    return await User.findOne({ phoneNumber: { $in: variants } });
   }
 }
 

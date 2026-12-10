@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, TouchableOpacity, Animated, ScrollView, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, ScrollView, Alert, ActivityIndicator, Image } from 'react-native';
 import { useEffect, useRef, useState } from 'react';
 import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +27,7 @@ export default function DriverRideRequestScreen({ navigation, route }) {
     passengerId = '',
     passengerName: rawName = '',
     passengerPhone: rawPhone = '',
+    passengerPhoto: rawPhoto = null,
     bookingMethod = ''
   } = route.params || {};
 
@@ -39,8 +40,9 @@ export default function DriverRideRequestScreen({ navigation, route }) {
 
   // State
   const [isSmsMode, setIsSmsMode] = useState(bookingMethod === 'SMS_LITE_MODE');
-  const [resolvedPhone, setResolvedPhone] = useState('Loading...');
+  const [resolvedPhone, setResolvedPhone] = useState(cleanSmsLabels(rawPhone) || 'Loading...');
   const [passengerName, setPassengerName] = useState(cleanSmsLabels(rawName) || 'Loading...');
+  const [passengerPhoto, setPassengerPhoto] = useState(rawPhoto || null);
   const [sosVisible, setSosVisible] = useState(false);
   const [timeLeft, setTimeLeft] = useState(TIMER_SECONDS);
   const [hasResponded, setHasResponded] = useState(false);
@@ -52,6 +54,7 @@ export default function DriverRideRequestScreen({ navigation, route }) {
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const timerAnim = useRef(new Animated.Value(1)).current;
   const handledRemovalRef = useRef(false);
+  const isAcceptingRef = useRef(false);
 
   const redirectToDashboard = (title, message) => {
     if (handledRemovalRef.current) return;
@@ -65,16 +68,14 @@ export default function DriverRideRequestScreen({ navigation, route }) {
     Alert.alert(title, message);
   };
 
-  // Real-time cancellation & status sync while driver is viewing incoming request
+  // Real-time cancellation sync while driver is viewing incoming request
   useEffect(() => {
     if (!tripId) return;
 
-    const handleTripUnavailable = (status) => {
-      if (handledRemovalRef.current) return;
+    const handleTripCancelled = (status) => {
+      if (handledRemovalRef.current || isAcceptingRef.current) return;
       if (status === 'Cancelled') {
         redirectToDashboard('Booking Cancelled', 'The passenger has cancelled this booking.');
-      } else if (status && status !== 'Looking for Driver') {
-        redirectToDashboard('Trip Unavailable', 'This booking is no longer available.');
       }
     };
 
@@ -85,7 +86,7 @@ export default function DriverRideRequestScreen({ navigation, route }) {
 
       const onTripEvent = (payload) => {
         if (!payload || String(payload.tripId) !== String(tripId)) return;
-        handleTripUnavailable(payload.status || payload.trip?.tripStatus);
+        handleTripCancelled(payload.status || payload.trip?.tripStatus);
       };
 
       socket.on('tripCancelled', onTripEvent);
@@ -99,13 +100,13 @@ export default function DriverRideRequestScreen({ navigation, route }) {
     }
 
     const pollInterval = setInterval(async () => {
-      if (handledRemovalRef.current) return;
+      if (handledRemovalRef.current || isAcceptingRef.current) return;
       try {
         const res = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/trips/${tripId}`);
         if (!res.ok) return;
         const data = await res.json();
         if (data?.success && data?.trip) {
-          handleTripUnavailable(data.trip.tripStatus);
+          handleTripCancelled(data.trip.tripStatus);
         }
       } catch (e) {
         // Ignore transient poll errors
@@ -138,36 +139,48 @@ export default function DriverRideRequestScreen({ navigation, route }) {
       }
 
       // App User Logic
-      if (passengerId && typeof passengerId === 'object') {
-        setResolvedPhone(passengerId.phoneNumber || 'Not Available');
-        setPassengerName(passengerId.name || 'Passenger');
-      } else if (typeof passengerId === 'string' && passengerId !== 'SMS_USER_ID') {
+      const pObj = passengerId && typeof passengerId === 'object' ? passengerId : null;
+      const pIdStr = pObj ? (pObj._id || pObj.id) : (typeof passengerId === 'string' && passengerId !== 'SMS_USER_ID' ? passengerId : null);
+
+      const initialName = pObj?.name || cleanSmsLabels(rawName);
+      const initialPhone = pObj?.phoneNumber || cleanSmsLabels(rawPhone);
+      const initialPhoto = pObj?.profilePhoto || rawPhoto || null;
+
+      if (initialName) setPassengerName(initialName);
+      if (initialPhone) setResolvedPhone(initialPhone);
+      if (initialPhoto) setPassengerPhoto(initialPhoto);
+
+      if (pIdStr && (!initialPhone || !initialPhoto || !initialName)) {
         try {
-          const response = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/users/${passengerId}`);
+          const response = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/users/${pIdStr}`);
           const data = await response.json();
 
           if (data?.success && data?.user) {
-            setResolvedPhone(data.user.phoneNumber || 'Not Available');
-            setPassengerName(data.user.name || 'Passenger');
-          } else {
+            setResolvedPhone(data.user.phoneNumber || initialPhone || 'Not Available');
+            setPassengerName(data.user.name || initialName || 'Passenger');
+            setPassengerPhoto(data.user.profilePhoto || initialPhoto || null);
+          } else if (!pObj) {
             // User not found -> It's a Lite Mode SMS booking!
             setIsSmsMode(true);
             setResolvedPhone(cleanSmsLabels(rawPhone) || 'SMS Trip');
             setPassengerName(cleanSmsLabels(rawName) || 'SMS Passenger');
+          } else if (!initialPhone) {
+            setResolvedPhone('Not Available');
           }
         } catch (err) {
-          // Fallback if network fails
-          setResolvedPhone(cleanSmsLabels(rawPhone) || 'Not Available');
-          setPassengerName(cleanSmsLabels(rawName) || 'Passenger');
+          if (!initialPhone) setResolvedPhone(cleanSmsLabels(rawPhone) || 'Not Available');
+          if (!initialName) setPassengerName(cleanSmsLabels(rawName) || 'Passenger');
         }
-      } else {
+      } else if (!pObj && !pIdStr) {
         setIsSmsMode(true);
         setResolvedPhone(cleanSmsLabels(rawPhone) || 'SMS Trip');
         setPassengerName(cleanSmsLabels(rawName) || 'SMS Passenger');
+      } else if (!initialPhone) {
+        setResolvedPhone('Not Available');
       }
     };
     resolveDetails();
-  }, [passengerId, rawPhone, rawName, bookingMethod]);
+  }, [passengerId, rawPhone, rawName, rawPhoto, bookingMethod]);
 
   // 2. Reverse Geocode Pickup if it's just coordinates
   useEffect(() => {
@@ -210,6 +223,7 @@ export default function DriverRideRequestScreen({ navigation, route }) {
 
   const handleAccept = async () => {
     if (hasResponded || isProcessing) return;
+    isAcceptingRef.current = true;
     setHasResponded(true);
     setIsProcessing(true);
 
@@ -225,11 +239,14 @@ export default function DriverRideRequestScreen({ navigation, route }) {
         handledRemovalRef.current = true;
         navigation.replace('DriverActiveTrip', { tripId: result.trip._id });
       } else if (result.cancelled || response.status === 409) {
+        isAcceptingRef.current = false;
         redirectToDashboard('Booking Cancelled', result.message || 'The passenger has cancelled this booking.');
       } else {
-        redirectToDashboard('Trip Taken', result.message || 'Already accepted by another driver.');
+        isAcceptingRef.current = false;
+        navigation.navigate('DriverTabs', { screen: 'DriverHome' });
       }
     } catch (error) {
+      isAcceptingRef.current = false;
       setIsProcessing(false);
       setHasResponded(false);
       Alert.alert('Error', 'Failed to accept trip. Check your connection.');
@@ -277,11 +294,15 @@ export default function DriverRideRequestScreen({ navigation, route }) {
 
         <View style={styles.passengerCard}>
           <View style={[styles.avatarContainer, isLadiesOnly && { backgroundColor: '#FCE4EC' }]}>
-            <Ionicons
-              name={isLadiesOnly ? 'female' : 'person'}
-              size={24}
-              color={isLadiesOnly ? COLORS.ladiesOnly : COLORS.primary}
-            />
+            {passengerPhoto ? (
+              <Image source={{ uri: passengerPhoto }} style={styles.avatarImage} />
+            ) : (
+              <Ionicons
+                name={isLadiesOnly ? 'female' : 'person'}
+                size={24}
+                color={isLadiesOnly ? COLORS.ladiesOnly : COLORS.primary}
+              />
+            )}
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.passengerName} numberOfLines={1}>{passengerName}</Text>
@@ -373,7 +394,8 @@ const styles = StyleSheet.create({
   bannerTitle: { fontSize: 16, fontWeight: 'bold', color: '#FFF' },
   bannerSubtitle: { fontSize: 12, color: '#FFF', opacity: 0.9 },
   passengerCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFF', marginHorizontal: 16, marginBottom: 16, borderRadius: 12, padding: 12, elevation: 2, gap: 12 },
-  avatarContainer: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#F5F5F5', alignItems: 'center', justifyContent: 'center' },
+  avatarContainer: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#F5F5F5', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  avatarImage: { width: 44, height: 44, borderRadius: 22 },
   passengerName: { fontSize: 16, fontWeight: 'bold', color: COLORS.text },
   phoneText: { fontSize: 12, color: COLORS.textSecondary },
   badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },

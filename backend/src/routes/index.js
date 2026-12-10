@@ -185,10 +185,17 @@ const ensureDbConnected = async (res) => {
   return true;
 };
 
+const getRoleMismatchMessage = (expectedRole) => {
+  if (expectedRole === 'DRIVER') {
+    return "You don't have a Driver account. Please create one first.";
+  }
+  return "You don't have a Passenger account. Please create one first.";
+};
+
 router.post('/auth/check-exists', async (req, res) => {
   if (!(await ensureDbConnected(res))) return;
   try {
-    const { email, phone } = req.body;
+    const { email, phone, expectedRole } = req.body;
     let user = null;
 
     if (email) {
@@ -197,7 +204,17 @@ router.post('/auth/check-exists', async (req, res) => {
       user = await IdentityService.findUserByPhone(phone);
     }
 
-    res.json({ success: true, exists: !!user });
+    const normalizedExpected = expectedRole ? String(expectedRole).toUpperCase() : null;
+    const registeredRole = user?.role ? String(user.role).toUpperCase() : null;
+    const roleMismatch = !!(user && normalizedExpected && registeredRole && registeredRole !== normalizedExpected);
+
+    res.json({
+      success: true,
+      exists: !!user,
+      role: registeredRole,
+      roleMismatch,
+      message: roleMismatch ? getRoleMismatchMessage(normalizedExpected) : undefined
+    });
   } catch (error) {
     console.error('Check exists error:', error);
     res.status(500).json({ success: false, message: error.message });
@@ -208,26 +225,52 @@ router.post('/auth/verify', async (req, res) => {
   if (!(await ensureDbConnected(res))) return;
   try {
     const { idToken, email, phone, role, method, name, gender } = req.body;
+    const expectedRole = role ? String(role).toUpperCase() : null;
+
+    // Enforce role-based access for existing accounts before syncing/logging in
+    if (expectedRole && (email || phone)) {
+      const existingUser = email
+        ? await IdentityService.findUserByEmail(email)
+        : await IdentityService.findUserByPhone(phone);
+
+      if (existingUser && existingUser.role && String(existingUser.role).toUpperCase() !== expectedRole) {
+        return res.status(403).json({
+          success: false,
+          roleMismatch: true,
+          message: getRoleMismatchMessage(expectedRole)
+        });
+      }
+    }
+
     let user;
 
     if (method === 'firebase') {
-      user = await IdentityService.verifyAndSyncUser(idToken, role, name, gender);
+      user = await IdentityService.verifyAndSyncUser(idToken, expectedRole || role, name, gender);
     } else if (method === 'email') {
       if (!email) {
         return res.status(400).json({ success: false, message: 'Email is required for email auth.' });
       }
-      user = await IdentityService.syncEmailUser(email, role, name, gender);
+      user = await IdentityService.syncEmailUser(email, expectedRole || role, name, gender);
     } else if (method === 'mock') {
       if (!phone && !email) {
         return res.status(400).json({ success: false, message: 'Phone or email is required for mock auth.' });
       }
       if (phone) {
-        user = await IdentityService.syncMockPhoneUser(phone, role, name, gender);
+        user = await IdentityService.syncMockPhoneUser(phone, expectedRole || role, name, gender);
       } else {
-        user = await IdentityService.syncEmailUser(email, role, name, gender);
+        user = await IdentityService.syncEmailUser(email, expectedRole || role, name, gender);
       }
     } else {
       return res.status(400).json({ success: false, message: 'Unsupported auth method.' });
+    }
+
+    // Final guard (covers firebase token login where phone came from idToken)
+    if (expectedRole && user?.role && String(user.role).toUpperCase() !== expectedRole) {
+      return res.status(403).json({
+        success: false,
+        roleMismatch: true,
+        message: getRoleMismatchMessage(expectedRole)
+      });
     }
 
     res.json({ success: true, user });

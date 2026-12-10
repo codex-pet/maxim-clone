@@ -17,6 +17,7 @@ import LadiesOnlyBanner from '../../components/LadiesOnlyBanner';
 // Hooks & Constants
 import useNetworkStatus from '../../hooks/useNetworkStatus';
 import { COLORS } from '../../constants/colors';
+import { getSocket } from '../../config/socket';
 
 export default function BookScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
@@ -32,12 +33,42 @@ export default function BookScreen({ navigation, route }) {
 
   // New State for Fetched Driver Data
   const [driverData, setDriverData] = useState(null);
+  const [driverLocation, setDriverLocation] = useState(null);
 
   useEffect(() => {
     if (acceptedTrip) {
       const driverIdToFetch = typeof acceptedTrip.driverId === 'object' ? acceptedTrip.driverId._id : acceptedTrip.driverId;
       if (driverIdToFetch) {
         fetchDriverDetails(driverIdToFetch);
+      }
+
+      const dl = acceptedTrip.driverLocation;
+      const fallbackCoords = acceptedTrip.driverId?.liveLocation?.coordinates;
+      if (dl && typeof dl.latitude === 'number' && typeof dl.longitude === 'number') {
+        setDriverLocation({ lat: dl.latitude, lng: dl.longitude });
+      } else if (
+        Array.isArray(fallbackCoords) &&
+        fallbackCoords.length === 2 &&
+        (fallbackCoords[0] !== 0 || fallbackCoords[1] !== 0)
+      ) {
+        setDriverLocation({ lat: fallbackCoords[1], lng: fallbackCoords[0] });
+      }
+
+      const acceptedTripId = acceptedTrip._id || acceptedTrip.id;
+      const socket = getSocket();
+      if (socket && acceptedTripId) {
+        socket.emit('joinTrip', acceptedTripId);
+        const handleDriverLocation = (payload) => {
+          if (!payload || String(payload.tripId) !== String(acceptedTripId)) return;
+          if (typeof payload.latitude === 'number' && typeof payload.longitude === 'number') {
+            setDriverLocation({ lat: payload.latitude, lng: payload.longitude });
+          }
+        };
+        socket.on('driverLocationUpdated', handleDriverLocation);
+        return () => {
+          socket.emit('leaveTrip', acceptedTripId);
+          socket.off('driverLocationUpdated', handleDriverLocation);
+        };
       }
     }
   }, [acceptedTrip]);
@@ -330,12 +361,13 @@ export default function BookScreen({ navigation, route }) {
 
   return (
     <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: COLORS.primary }}>
-      <Header userName={userName} userEmail={userEmail} />
+      <Header userName={userName} userEmail={userEmail} role="PASSENGER" />
       <ScrollView style={{ backgroundColor: COLORS.page }} contentContainerStyle={{ paddingBottom: 20 }} keyboardShouldPersistTaps="handled">
         <View style={[styles.map, acceptedTrip && { height: 450 }]}>
           <LeafletMap
             pickup={acceptedTrip ? { lat: acceptedTrip.pickupLocation.latitude, lng: acceptedTrip.pickupLocation.longitude } : pickupCoords}
             destination={acceptedTrip ? { lat: acceptedTrip.dropoffLocation.latitude, lng: acceptedTrip.dropoffLocation.longitude } : destinationCoords}
+            driverLocation={acceptedTrip ? driverLocation : null}
             onRouteCalculated={(info) => setRouteInfo(info)}
           />
         </View>

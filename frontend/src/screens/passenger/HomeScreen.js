@@ -52,7 +52,7 @@ export default function HomeScreen({ route }) {
 
   return (
     <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: COLORS.primary }}>
-      <Header userName={userName} userEmail={userEmail} />
+      <Header userName={userName} userEmail={userEmail} role="PASSENGER" />
 
       {!isConnected && (
         <TouchableOpacity

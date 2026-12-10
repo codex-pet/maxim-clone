@@ -23,6 +23,7 @@ export default function ActiveTripScreen({ navigation, route }) {
   const [passengerPhone, setPassengerPhone] = useState('Fetching...');
   const [driverVehicle, setDriverVehicle] = useState({});
   const [driverPhoto, setDriverPhoto] = useState(null);
+  const [driverLocation, setDriverLocation] = useState(null);
 
   const handleTripEnded = (status, skipAlert = false) => {
     if (handledEndRef.current) return;
@@ -56,13 +57,22 @@ export default function ActiveTripScreen({ navigation, route }) {
         }
       };
 
+      const handleDriverLocation = (payload) => {
+        if (!payload || String(payload.tripId) !== String(tripId)) return;
+        if (typeof payload.latitude === 'number' && typeof payload.longitude === 'number') {
+          setDriverLocation({ lat: payload.latitude, lng: payload.longitude });
+        }
+      };
+
       socket.on('tripStatusUpdated', handleUpdate);
       socket.on('tripCancelled', handleUpdate);
+      socket.on('driverLocationUpdated', handleDriverLocation);
 
       cleanupSocket = () => {
         socket.emit('leaveTrip', tripId);
         socket.off('tripStatusUpdated', handleUpdate);
         socket.off('tripCancelled', handleUpdate);
+        socket.off('driverLocationUpdated', handleDriverLocation);
       };
     }
 
@@ -181,6 +191,17 @@ export default function ActiveTripScreen({ navigation, route }) {
       const data = await response.json();
       if (data.success) {
         setTrip(data.trip);
+        const dl = data.trip?.driverLocation;
+        const fallbackCoords = data.trip?.driverId?.liveLocation?.coordinates;
+        if (dl && typeof dl.latitude === 'number' && typeof dl.longitude === 'number') {
+          setDriverLocation({ lat: dl.latitude, lng: dl.longitude });
+        } else if (
+          Array.isArray(fallbackCoords) &&
+          fallbackCoords.length === 2 &&
+          (fallbackCoords[0] !== 0 || fallbackCoords[1] !== 0)
+        ) {
+          setDriverLocation({ lat: fallbackCoords[1], lng: fallbackCoords[0] });
+        }
         if (data.trip.tripStatus === 'Completed' || data.trip.tripStatus === 'Cancelled') {
           handleTripEnded(data.trip.tripStatus);
         }
@@ -233,8 +254,10 @@ export default function ActiveTripScreen({ navigation, route }) {
       <View style={styles.mapContainer}>
         {trip && (
           <LeafletMap
+            fullScreen
             pickup={{ lat: trip.pickupLocation.latitude, lng: trip.pickupLocation.longitude }}
             destination={{ lat: trip.dropoffLocation.latitude, lng: trip.dropoffLocation.longitude }}
+            driverLocation={driverLocation}
           />
         )}
       </View>

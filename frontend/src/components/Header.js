@@ -7,12 +7,13 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigation } from '@react-navigation/native';
 import SOSModal from './SOSModal';
 
-export default function Header({ userName, userEmail }) {
+export default function Header({ userName, userEmail, role }) {
   const { user, logout: authLogout } = useAuth();
   
   // Use context if props are missing
   const displayName = userName || user?.name || 'Guest User';
   const displayEmail = userEmail || user?.email || 'Not logged in';
+  const activeRole = role || user?.activeRole || user?.role || 'PASSENGER';
 
   const [sosVisible, setSosVisible] = useState(false);
   const [profileVisible, setProfileVisible] = useState(false);
@@ -154,7 +155,7 @@ export default function Header({ userName, userEmail }) {
               style={styles.menuItem}
               onPress={() => {
                 closeProfile();
-                navigation.navigate('TripHistory');
+                navigation.navigate('TripHistory', { role: activeRole });
               }}
             >
               <Ionicons name="time-outline" size={22} color={COLORS.primary} />

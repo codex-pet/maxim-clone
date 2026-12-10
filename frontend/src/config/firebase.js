@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { initializeAuth, getAuth, getReactNativePersistence } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Export the raw config object
@@ -15,18 +15,15 @@ export const firebaseConfig = {
 // Initialize app (safe for hot reload)
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-// Lazy auth singleton using dynamic require to avoid "Component auth has not been
-// registered yet" — getReactNativePersistence must be loaded after Firebase internals are set up.
+// Initialize Auth with AsyncStorage persistence (safe for hot reload)
 let _auth = null;
 export function getFirebaseAuth() {
     if (_auth) return _auth;
     try {
-        const { initializeAuth, getReactNativePersistence } = require('firebase/auth');
         _auth = initializeAuth(app, {
             persistence: getReactNativePersistence(AsyncStorage)
         });
     } catch {
-        const { getAuth } = require('firebase/auth');
         _auth = getAuth(app);
     }
     return _auth;

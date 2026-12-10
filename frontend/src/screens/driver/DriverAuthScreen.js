@@ -1,8 +1,9 @@
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, ScrollView, Image } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, ScrollView, Image, Alert } from 'react-native';
 import { useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../../constants/colors';
+import { apiFetch } from '../../config/api';
 
 export default function DriverAuthScreen({ navigation }) {
   const insets = useSafeAreaInsets();
@@ -12,8 +13,62 @@ export default function DriverAuthScreen({ navigation }) {
   const [name, setName] = useState('');
   const [useEmail, setUseEmail] = useState(false);
 
-  const handleContinue = () => {
-    navigation.navigate('OTP', { phone, email, isLogin, isDriver: true });
+  const handleContinue = async () => {
+    const trimmedEmail = useEmail ? email.trim() : null;
+    const fullPhone = !useEmail && phone ? `+63${phone.trim()}` : null;
+
+    if (useEmail && (!trimmedEmail || !trimmedEmail.includes('@'))) {
+      Alert.alert('Error', 'Please enter a valid email address.');
+      return;
+    }
+    if (!useEmail && (!phone || phone.trim().length < 10)) {
+      Alert.alert('Error', 'Please enter a valid 10-digit phone number.');
+      return;
+    }
+
+    try {
+      const response = await apiFetch('/api/auth/check-exists', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: trimmedEmail,
+          phone: fullPhone,
+          expectedRole: 'DRIVER'
+        })
+      });
+      const data = await response.json();
+
+      if (isLogin && !data.exists) {
+        Alert.alert('No Account Found', "You don't have a Driver account. Please create one first.");
+        return;
+      }
+      if (isLogin && data.roleMismatch) {
+        Alert.alert('Access Denied', data.message || "You don't have a Driver account. Please create one first.");
+        return;
+      }
+      if (!isLogin && data.exists) {
+        if (data.roleMismatch) {
+          Alert.alert(
+            'Account Exists',
+            'This account is already registered as a Passenger. Please use a different email or phone to create a Driver account.'
+          );
+        } else {
+          Alert.alert('Account Exists', 'This Driver account is already registered. Please login instead.');
+        }
+        return;
+      }
+
+      navigation.navigate('OTP', {
+        phone: fullPhone,
+        email: trimmedEmail,
+        name,
+        isLogin,
+        isDriver: true,
+        verificationId: !useEmail ? 'dev-otp-123456' : null
+      });
+    } catch (err) {
+      Alert.alert('Error', err.message || 'Could not verify account.');
+    }
   };
 
   return (

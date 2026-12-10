@@ -28,6 +28,57 @@ export default function DriverHomeScreen({ navigation, route }) {
   const lastNavigatedTripId = useRef(null);
   const [stats, setStats] = useState({ tripsCount: 0, earningsToday: 0, rating: 4.8 });
   const [recentTripsData, setRecentTripsData] = useState([]);
+  const [driverLocation, setDriverLocation] = useState(null);
+
+  // Track driver's live location for the dashboard map marker
+  useEffect(() => {
+    let locationSub = null;
+    let isMounted = true;
+
+    const startLocationTracking = async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted' || !isMounted) return;
+
+        try {
+          const initial = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          });
+          if (initial?.coords && isMounted) {
+            setDriverLocation({
+              lat: initial.coords.latitude,
+              lng: initial.coords.longitude,
+            });
+          }
+        } catch (e) {}
+
+        locationSub = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.High,
+            timeInterval: 4000,
+            distanceInterval: 5,
+          },
+          (loc) => {
+            if (loc?.coords && isMounted) {
+              setDriverLocation({
+                lat: loc.coords.latitude,
+                lng: loc.coords.longitude,
+              });
+            }
+          }
+        );
+      } catch (err) {
+        console.warn('DriverHome location tracking error:', err?.message || err);
+      }
+    };
+
+    startLocationTracking();
+
+    return () => {
+      isMounted = false;
+      if (locationSub) locationSub.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (route.params?.declinedTripId) {
@@ -139,10 +190,13 @@ export default function DriverHomeScreen({ navigation, route }) {
 
             console.log(`[DRIVER POLL] New Booking Incoming -> Mode: ${trip.bookingMethod || 'APP'} | ID: ${currentTripId}`);
 
+            const passengerObj = trip.passengerId && typeof trip.passengerId === 'object' ? trip.passengerId : null;
+
             navigation.navigate('DriverRideRequest', {
               isLadiesOnly: trip.rideType === 'Ladies-Only',
               tripId: currentTripId,
               driverId: driverId,
+              bookingMethod: trip.bookingMethod || 'ONLINE',
               pickupLocation: {
                 address: trip.pickupLocation?.address || 'Unknown Pickup',
                 latitude: pickupLat,
@@ -156,7 +210,9 @@ export default function DriverHomeScreen({ navigation, route }) {
               estimatedFare: trip.estimatedFare || 0,
               distance: trip.distance || 0,
               passengerId: trip.passengerId || 'SMS_USER_ID',
-              passengerName: trip.passengerName || 'SMS Passenger' // Guarantees UI won't crash
+              passengerName: passengerObj?.name || trip.passengerName || 'SMS Passenger',
+              passengerPhone: passengerObj?.phoneNumber || trip.passengerPhone || '',
+              passengerPhoto: passengerObj?.profilePhoto || null
             });
           } else {
             // Reset if no pending trips
@@ -256,7 +312,7 @@ export default function DriverHomeScreen({ navigation, route }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: COLORS.primary, paddingTop: insets.top }}>
-      <Header userName={driverName} userEmail={user?.email || userEmail} />
+      <Header userName={driverName} userEmail={user?.email || userEmail} role="DRIVER" />
 
       <TouchableOpacity
         style={[styles.statusBanner, { backgroundColor: isOnline ? COLORS.primaryGreen : COLORS.danger }]}
@@ -316,7 +372,9 @@ export default function DriverHomeScreen({ navigation, route }) {
           </TouchableOpacity>
         )}
 
-        <View style={styles.mapContainer}><LeafletMap /></View>
+        <View style={styles.mapContainer}>
+          <LeafletMap fullScreen driverLocation={driverLocation} />
+        </View>
 
         <View style={styles.statsRow}>
           <View style={styles.statCard}>
@@ -339,7 +397,7 @@ export default function DriverHomeScreen({ navigation, route }) {
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Recent Trips</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('TripHistory')}>
+            <TouchableOpacity onPress={() => navigation.navigate('TripHistory', { role: 'DRIVER' })}>
               <Text style={styles.viewAllText}>View All</Text>
             </TouchableOpacity>
           </View>
@@ -388,7 +446,7 @@ export default function DriverHomeScreen({ navigation, route }) {
               style={styles.menuItem}
               onPress={() => {
                 closeProfile();
-                navigation.navigate('TripHistory');
+                navigation.navigate('TripHistory', { role: 'DRIVER' });
               }}
             >
               <Ionicons name="time-outline" size={22} color={COLORS.primary} />

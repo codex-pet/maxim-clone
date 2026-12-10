@@ -77,28 +77,45 @@ export default function OTPScreen({ navigation, route }) {
 
       if (response.ok && data.success) {
         const userData = data.user; // { name, email, role, ... }
-        
+        const expectedRole = isDriver ? 'DRIVER' : 'PASSENGER';
+        const registeredRole = (userData?.role || expectedRole).toUpperCase();
+
+        // Enforce strict role match so users can only access their registered dashboard
+        if (registeredRole !== expectedRole) {
+          const mismatchMsg = expectedRole === 'DRIVER'
+            ? "You don't have a Driver account. Please create one first."
+            : "You don't have a Passenger account. Please create one first.";
+          Alert.alert("Access Denied", mismatchMsg);
+          return;
+        }
+
+        const isRegisteredDriver = registeredRole === 'DRIVER';
+
         // Save to Global Context
         login({
           id: userData?._id,
           name: userData?.name || name || 'User',
           email: userData?.email || email || '',
-          role: userData?.role || (isDriver ? 'DRIVER' : 'PASSENGER'),
+          role: registeredRole,
+          activeRole: registeredRole,
           gender: userData?.gender || gender || 'unspecified',
           phoneNumber: userData?.phoneNumber || phone || '',
           profilePhoto: userData?.profilePhoto || null,
           vehicleInfo: userData?.vehicleInfo || null,
         });
 
-        navigation.navigate(isDriver ? 'DriverTabs' : 'MainTabs', {
+        navigation.navigate(isRegisteredDriver ? 'DriverTabs' : 'MainTabs', {
           userId: userData?._id,
           userName: userData?.name || name || 'User',
           userEmail: userData?.email || email || '',
-          userRole: userData?.role || (isDriver ? 'DRIVER' : 'PASSENGER'),
+          userRole: registeredRole,
           gender: userData?.gender || gender || 'unspecified',
         });
       } else {
-        Alert.alert("Authentication Error", data.message || "Failed to sync with server.");
+        Alert.alert(
+          data.roleMismatch ? "Access Denied" : "Authentication Error",
+          data.message || "Failed to sync with server."
+        );
       }
 
     } catch (err) {

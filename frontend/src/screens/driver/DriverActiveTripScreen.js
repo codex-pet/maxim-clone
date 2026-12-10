@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ActivityIndicator,
-  Alert, Linking, Image, ScrollView
+  Alert, Linking, Image, ScrollView, Animated, PanResponder, Dimensions
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
 import LeafletMap from '../../components/LeafletMap';
 import { COLORS } from '../../constants/colors';
 import { useAuth } from '../../context/AuthContext';
@@ -12,6 +13,7 @@ import { getSocket } from '../../config/socket';
 
 export default function DriverActiveTripScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
   const { tripId } = route.params || {};
 
   const [trip, setTrip] = useState(null);
@@ -20,8 +22,50 @@ export default function DriverActiveTripScreen({ navigation, route }) {
 
   const [passengerPhone, setPassengerPhone] = useState('Fetching...');
   const [passengerPhoto, setPassengerPhoto] = useState(null);
+  const [driverLocation, setDriverLocation] = useState(null);
   const handledCancellationRef = useRef(false);
   const pollIntervalRef = useRef(null);
+  const lastLocationPostRef = useRef(0);
+
+  // Draggable bottom sheet state for full-map navigation view
+  const screenHeight = Dimensions.get('window').height;
+  const EXPANDED_HEIGHT = Math.round(screenHeight * 0.56);
+  const COLLAPSED_HEIGHT = 96 + insets.bottom;
+  const MAX_TRANSLATE_Y = Math.max(EXPANDED_HEIGHT - COLLAPSED_HEIGHT, 160);
+
+  const [isSheetCollapsed, setIsSheetCollapsed] = useState(false);
+  const translateY = useRef(new Animated.Value(0)).current;
+  const sheetOffsetRef = useRef(0);
+
+  const animateSheet = (collapse) => {
+    const target = collapse ? MAX_TRANSLATE_Y : 0;
+    sheetOffsetRef.current = target;
+    setIsSheetCollapsed(collapse);
+    Animated.spring(translateY, {
+      toValue: target,
+      useNativeDriver: true,
+      damping: 22,
+      stiffness: 200,
+    }).start();
+  };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, gestureState) =>
+        Math.abs(gestureState.dy) > 8 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx),
+      onPanResponderMove: (_, gestureState) => {
+        const nextY = Math.max(0, Math.min(MAX_TRANSLATE_Y, sheetOffsetRef.current + gestureState.dy));
+        translateY.setValue(nextY);
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        const currentY = sheetOffsetRef.current + gestureState.dy;
+        const shouldCollapse =
+          gestureState.vy > 0.5 ||
+          (gestureState.vy >= -0.5 && currentY > MAX_TRANSLATE_Y * 0.45);
+        animateSheet(shouldCollapse);
+      },
+    })
+  ).current;
 
   const stopPolling = () => {
     if (pollIntervalRef.current) {
@@ -88,6 +132,80 @@ export default function DriverActiveTripScreen({ navigation, route }) {
       if (cleanupSocket) cleanupSocket();
     };
   }, [tripId]);
+
+  // Stream real-time driver GPS location to backend & passenger map
+  useEffect(() => {
+    if (!tripId) return;
+
+    let locationSub = null;
+    let isMounted = true;
+    const driverId = user?._id || user?.id || null;
+
+    const pushLocation = (coords) => {
+      if (!isMounted || handledCancellationRef.current || !coords) return;
+      const { latitude, longitude } = coords;
+      if (typeof latitude !== 'number' || typeof longitude !== 'number') return;
+
+      setDriverLocation({ lat: latitude, lng: longitude });
+
+      const socket = getSocket();
+      if (socket) {
+        socket.emit('driverLocationUpdate', {
+          tripId,
+          driverId,
+          latitude,
+          longitude,
+        });
+      }
+
+      const now = Date.now();
+      if (now - lastLocationPostRef.current >= 3000) {
+        lastLocationPostRef.current = now;
+        fetch(`${process.env.EXPO_PUBLIC_API_URL}/api/trips/${tripId}/driver-location`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ latitude, longitude, driverId }),
+        }).catch(() => {});
+      }
+    };
+
+    const startTracking = async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted' || !isMounted) return;
+
+        // Send initial position immediately
+        try {
+          const initial = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          });
+          if (initial?.coords) pushLocation(initial.coords);
+        } catch (e) {}
+
+        locationSub = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.High,
+            timeInterval: 3000,
+            distanceInterval: 5,
+          },
+          (loc) => {
+            if (loc?.coords) pushLocation(loc.coords);
+          }
+        );
+      } catch (err) {
+        console.warn('Driver live location tracking error:', err?.message || err);
+      }
+    };
+
+    startTracking();
+
+    return () => {
+      isMounted = false;
+      if (locationSub) {
+        locationSub.remove();
+      }
+    };
+  }, [tripId, user?._id, user?.id]);
 
   // Handle Phone and Photo Resolution
   useEffect(() => {
@@ -202,19 +320,53 @@ export default function DriverActiveTripScreen({ navigation, route }) {
         <View style={{ width: 40 }} />
       </View>
 
-      {/* Map Section */}
+      {/* Full-Screen Map Section */}
       <View style={styles.mapContainer}>
         {trip && (
           <LeafletMap
+            fullScreen
             pickup={{ lat: trip.pickupLocation.latitude, lng: trip.pickupLocation.longitude }}
             destination={{ lat: trip.dropoffLocation.latitude, lng: trip.dropoffLocation.longitude }}
+            driverLocation={driverLocation}
           />
         )}
       </View>
 
-      {/* Details Section */}
-      <View style={styles.content}>
-        <ScrollView showsVerticalScrollIndicator={false}>
+      {/* Slide-Down Passenger Details Sheet */}
+      <Animated.View
+        style={[
+          styles.content,
+          {
+            height: EXPANDED_HEIGHT,
+            paddingBottom: Math.max(insets.bottom, 16),
+            transform: [{ translateY }],
+          },
+        ]}
+      >
+        {/* Drag Handle + Tap Toggle */}
+        <View {...panResponder.panHandlers}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => animateSheet(!isSheetCollapsed)}
+            style={styles.dragHandleArea}
+          >
+            <View style={styles.dragPill} />
+            <View style={styles.sheetToggleRow}>
+              <Text style={styles.sheetToggleText}>
+                {isSheetCollapsed
+                  ? `${displayPassengerName} • ${trip?.tripStatus || 'Active'} (Tap or slide up)`
+                  : 'Slide down for full map'}
+              </Text>
+              <Ionicons
+                name={isSheetCollapsed ? 'chevron-up' : 'chevron-down'}
+                size={18}
+                color={COLORS.textSecondary}
+              />
+            </View>
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
 
           {/* Passenger Profile Row */}
           <View style={styles.passengerHeader}>
@@ -303,7 +455,7 @@ export default function DriverActiveTripScreen({ navigation, route }) {
           </View>
 
         </ScrollView>
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -315,17 +467,43 @@ const styles = StyleSheet.create({
   backBtn: { width: 40, height: 40, justifyContent: 'center' },
   mapContainer: { flex: 1 },
   content: {
-    height: '55%',
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     backgroundColor: COLORS.background,
-    padding: 20,
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
-    marginTop: -30,
-    elevation: 10,
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    elevation: 14,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 5
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8
+  },
+  dragHandleArea: {
+    alignItems: 'center',
+    paddingTop: 4,
+    paddingBottom: 12,
+  },
+  dragPill: {
+    width: 44,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#D1D5DB',
+    marginBottom: 8,
+  },
+  sheetToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  sheetToggleText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
   },
   passengerHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 },
   avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: COLORS.primary, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },

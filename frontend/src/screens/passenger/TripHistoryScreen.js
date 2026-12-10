@@ -33,7 +33,7 @@ const formatVehicle = (vehicleInfo) => {
   return desc || plate || null;
 };
 
-export default function TripHistoryScreen({ navigation }) {
+export default function TripHistoryScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const [history, setHistory] = useState([]);
@@ -42,7 +42,8 @@ export default function TripHistoryScreen({ navigation }) {
   const [filter, setFilter] = useState('All');
 
   const userId = user?._id || user?.id;
-  const isDriver = (user?.role || '').toUpperCase() === 'DRIVER';
+  const resolvedRole = (route?.params?.role || user?.activeRole || user?.role || 'PASSENGER').toUpperCase();
+  const isDriver = resolvedRole === 'DRIVER';
 
   const fetchHistory = useCallback(async () => {
     if (!userId) {

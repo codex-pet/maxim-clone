@@ -21,7 +21,7 @@ router.get('/latest-pending', async (req, res) => {
     }
 
     const trip = await Trip.findOne(query)
-      .populate('passengerId', 'name gender')
+      .populate('passengerId', 'name gender phoneNumber profilePhoto email')
       .sort({ createdAt: -1 });
 
     res.json({ success: true, trip });
@@ -139,6 +139,13 @@ const formatHistoryRecord = (t) => {
   };
 };
 
+const sortByLatestEvent = (records) =>
+  records.sort((a, b) => {
+    const timeA = new Date(a.completedAt || a.cancelledAt || a.createdAt || 0).getTime();
+    const timeB = new Date(b.completedAt || b.cancelledAt || b.createdAt || 0).getTime();
+    return timeB - timeA;
+  });
+
 /**
  * GET PASSENGER HISTORY: Completed and cancelled trips for a passenger
  */
@@ -156,7 +163,7 @@ router.get('/passenger-history/:passengerId', async (req, res) => {
 
     res.json({
       success: true,
-      history: trips.map(formatHistoryRecord)
+      history: sortByLatestEvent(trips.map(formatHistoryRecord))
     });
   } catch (error) {
     console.error('Passenger history error:', error);
@@ -181,7 +188,7 @@ router.get('/driver-history/:driverId', async (req, res) => {
 
     res.json({
       success: true,
-      history: trips.map(formatHistoryRecord)
+      history: sortByLatestEvent(trips.map(formatHistoryRecord))
     });
   } catch (error) {
     console.error('Driver history error:', error);
@@ -255,8 +262,8 @@ router.get('/:id', async (req, res) => {
   try {
     // Populate driver and passenger info
     const trip = await Trip.findById(req.params.id)
-      .populate('driverId', 'name gender vehicleInfo')
-      .populate('passengerId', 'name gender');
+      .populate('driverId', 'name gender phoneNumber profilePhoto vehicleInfo liveLocation')
+      .populate('passengerId', 'name gender phoneNumber profilePhoto email');
 
     if (!trip) {
       return res.status(404).json({ success: false, message: 'Trip not found' });
@@ -508,6 +515,61 @@ router.patch('/:id/status', async (req, res) => {
     res.json({ success: true, trip });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Failed to update trip status' });
+  }
+});
+
+/**
+ * Update Driver's Live Location for an Active Trip
+ */
+router.patch('/:id/driver-location', async (req, res) => {
+  try {
+    const { latitude, longitude, driverId } = req.body;
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({ success: false, message: 'Valid latitude and longitude are required.' });
+    }
+
+    const updatedAt = new Date();
+    const trip = await Trip.findByIdAndUpdate(
+      req.params.id,
+      {
+        driverLocation: {
+          latitude: lat,
+          longitude: lng,
+          updatedAt
+        }
+      },
+      { new: true }
+    );
+
+    if (!trip) {
+      return res.status(404).json({ success: false, message: 'Trip not found' });
+    }
+
+    const effectiveDriverId = driverId || trip.driverId;
+    if (effectiveDriverId) {
+      User.findByIdAndUpdate(effectiveDriverId, {
+        liveLocation: { type: 'Point', coordinates: [lng, lat] }
+      }).catch(() => {});
+    }
+
+    emitTripEvent(req, 'driverLocationUpdated', {
+      tripId: String(trip._id),
+      driverId: effectiveDriverId ? String(effectiveDriverId) : null,
+      latitude: lat,
+      longitude: lng,
+      updatedAt: updatedAt.toISOString()
+    });
+
+    res.json({
+      success: true,
+      driverLocation: { latitude: lat, longitude: lng, updatedAt }
+    });
+  } catch (error) {
+    console.error('Error updating driver location:', error);
+    res.status(500).json({ success: false, message: 'Failed to update driver location' });
   }
 });
 

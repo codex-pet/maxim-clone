@@ -112,6 +112,23 @@ io.on('connection', (socket) => {
     if (tripId) socket.leave(`trip:${tripId}`);
   });
 
+  socket.on('driverLocationUpdate', (payload) => {
+    if (!payload || !payload.tripId) return;
+    const lat = Number(payload.latitude);
+    const lng = Number(payload.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+    const eventPayload = {
+      tripId: String(payload.tripId),
+      driverId: payload.driverId ? String(payload.driverId) : null,
+      latitude: lat,
+      longitude: lng,
+      updatedAt: new Date().toISOString()
+    };
+    io.to(`trip:${eventPayload.tripId}`).emit('driverLocationUpdated', eventPayload);
+    io.emit('driverLocationUpdated', eventPayload);
+  });
+
   socket.on('disconnect', () => console.log('User disconnected'));
 });
 
